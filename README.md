@@ -9,7 +9,7 @@ ready-to-fork repo wired to this action.
 
 ## What it does
 
-1. **Pack**: by default the flat build-output folder is uploaded to the store backend, which
+1. **Pack**: by default the build-output folder is uploaded to the store backend, which
    builds the `.nupkg` itself (server-side packing — no tooling on the runner; the `version`
    from the git tag is stamped into the nuspec and the packed `package.info.json`).
    Alternatives: pass a ready `nupkg`, or pass `pack-cli` to pack on the runner with the ENCY CLI.
@@ -24,7 +24,7 @@ ready-to-fork repo wired to this action.
   uses: EncySoftware/publish-extension-action@v1
   with:
     token: ${{ secrets.ENCY_STORE_TOKEN }}
-    folder: src/bin/Release          # flat build output (dotnet build, NOT publish); the backend packs it
+    folder: src/bin/Release          # build output (dotnet build, NOT publish); the backend packs it
     version: ${{ env.PKG_VERSION }}  # e.g. 1.2.3 from tag v1.2.3
 
 - run: echo "Published ${{ steps.publish.outputs.card-url }}"
@@ -45,7 +45,7 @@ Or with a package you packed yourself:
 |---|---|---|---|
 | `token` | yes | — | Store bearer token (Keycloak realm `licsys`). Keep it in a repo secret. |
 | `nupkg` | no* | — | Path/glob of a ready `.nupkg` (newest match wins). |
-| `folder` | no* | — | Flat build-output folder: `<Name>.dll` + `<Name>.settings.json` + `package.info.json`. The backend packs it (server-side). Use `dotnet build` — `dotnet publish` drags SDK dlls into the output. The one subfolder that travels is `docs`: the extension's documentation, `.md` pages and `.png`/`.jpg` pictures, shown on the extension's docs page. |
+| `folder` | no* | — | Build-output folder with `<Name>.dll` + `<Name>.settings.json` + `package.info.json` at its top. The backend packs it (server-side). Use `dotnet build` — `dotnet publish` drags SDK dlls into the output. Subfolders travel with their paths and are installed next to the dll in the same subfolders: localization files, satellite assemblies, native libraries. A manifest or a `.targets`/`.props` in a subfolder is refused. The `docs` subfolder is the extension's documentation, `.md` pages and `.png`/`.jpg` pictures, shown on the extension's docs page and not installed. Dot names (`.git`, `.DS_Store`) are left out; a link or a control character in a name stops the run. |
 | `pack-cli` | no | — | Optional: pack on the runner with the ENCY CLI instead of server-side packing. |
 | `version` | no | keep file value | Version stamped into the package (folder mode; typically from the git tag). |
 | `licensed` | no | `false` | Publish as a paid extension. |
@@ -73,7 +73,7 @@ Or with a package you packed yourself:
 
 The store validates on the server (`parse-nupkg` → 400 otherwise):
 
-- `*.settings.json` + the extension `.dll` inside the package (flat layout, as the pack CLI emits);
+- `*.settings.json` + the extension `.dll` at the top of the package layout, as the pack CLI emits;
 - `package.info.json` with `tags` containing the **`ency-extension` marker** — without it the
   catalog will not index the package;
 - `sdkVersion` in `package.info.json` drives the "minimal ENCY version" shown on the card.

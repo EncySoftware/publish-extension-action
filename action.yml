@@ -23,11 +23,13 @@ inputs:
     default: ''
   folder:
     description: >
-      Build-output folder to publish. Must be a FLAT build output: <Name>.dll +
-      <Name>.settings.json + package.info.json (+ readme.md for the store card). Use
-      `dotnet build`, not `dotnet publish` - publish drags all SDK dlls into the folder.
-      The one subfolder that travels is `docs`: the extension's documentation, .md pages and
-      .png/.jpg pictures, which the store shows on the extension's docs page.
+      Build-output folder to publish: <Name>.dll + <Name>.settings.json + package.info.json at its top
+      (+ readme.md for the store card). Use `dotnet build`, not `dotnet publish` - publish drags all
+      SDK dlls into the folder. Subfolders travel with their paths and are installed next to the dll in
+      the same subfolders (localization, satellite assemblies, native libraries). The `docs` subfolder is
+      the extension's documentation, .md pages and .png/.jpg pictures, which the store shows on the
+      extension's docs page instead of installing it. Dot names (.git, .DS_Store) are left out; a link
+      or a control character in a name stops the run.
       By default the files are uploaded and the STORE BACKEND packs them (no tooling
       needed on the runner); pass `pack-cli` to pack locally with the ENCY CLI instead.
     required: false
@@ -360,37 +362,47 @@ runs:
             exit 1
           fi
           echo "== uploading build output for server-side packing: $FOLDER =="
+          # a link may lead out of the build output, a control character breaks the paths and the log: both stop the run
+          bad="$(cd "$FOLDER" && find . -type l -print0 | tr '\0' '\n' | sed 's|^\./||' | head -5)"
+          if [ -n "$bad" ]; then
+            echo "::error::the build output holds links, which are not uploaded - copy the files themselves: ${bad//$'\n'/, }"
+            exit 1
+          fi
+          if (cd "$FOLDER" && find . -name "*[[:cntrl:]]*" -print -quit) | grep -q .; then
+            echo "::error::a file or folder name in the build output holds a control character such as a line break - rename it"
+            exit 1
+          fi
           ids=()
           paths=()
-          for f in "$FOLDER"/*; do
-            [ -f "$f" ] || continue
-            up="$(call POST "$API/storage/upload" -F "file=@$f")"
+          # every file goes with its path; of docs only pages and pictures, dot names (.git, .DS_Store) stay out, named
+          while IFS= read -r -d '' rel; do
+            rel="${rel#./}"
+            if [[ "/$rel" == */.* ]]; then
+              echo "::warning::${rel//'%'/%25} has a dot name - not uploaded"
+              continue
+            fi
+            if [[ "$rel" == docs/* ]]; then
+              case "$(tr '[:upper:]' '[:lower:]' <<< "$rel")" in
+                *.md|*.png|*.jpg|*.jpeg) ;;
+                *)
+                  echo "::warning::${rel//'%'/%25} is neither a page (.md) nor a picture (.png, .jpg) - the store does not show it, so it is not uploaded"
+                  continue ;;
+              esac
+            fi
+            # curl reads ; after a bare path as its own option, so the path goes quoted
+            quoted="$FOLDER/$rel"
+            quoted="${quoted//\\/\\\\}"
+            quoted="${quoted//\"/\\\"}"
+            up="$(call POST "$API/storage/upload" -F "file=@\"$quoted\"")"
             ids+=( "$(jq -r '.uploadId' <<< "$up")" )
-            paths+=( "$(basename "$f")" )
-            echo "  uploaded $(basename "$f")"
-          done
+            paths+=( "$rel" )
+            echo "  uploaded $rel"
+          done < <(cd "$FOLDER" && find . -type f -print0 | LC_ALL=C sort -z)
           if [ ${#ids[@]} -eq 0 ]; then
             echo "::error::no files in $FOLDER"
             exit 1
           fi
-          # The docs folder keeps its folders: each page and picture goes with its path, and the store packs
-          # it under docs/. Only what the store shows is uploaded; anything else there is named and left out.
-          if [ -d "$FOLDER/docs" ]; then
-            while IFS= read -r -d '' f; do
-              rel="${f#"$FOLDER"/}"
-              rel="${rel#/}"
-              case "$(tr '[:upper:]' '[:lower:]' <<< "$rel")" in
-                *.md|*.png|*.jpg|*.jpeg)
-                  up="$(call POST "$API/storage/upload" -F "file=@$f")"
-                  ids+=( "$(jq -r '.uploadId' <<< "$up")" )
-                  paths+=( "$rel" )
-                  echo "  uploaded $rel" ;;
-                *)
-                  echo "::warning::$rel is neither a page (.md) nor a picture (.png, .jpg) - the store does not show it, so it is not uploaded" ;;
-              esac
-            done < <(find "$FOLDER/docs" -type f -print0 | sort -z)
-          fi
-          paths_json="$(printf '%s\n' "${paths[@]}" | jq -R . | jq -cs .)"
+          paths_json="$(jq -cn '$ARGS.positional' --args "${paths[@]}")"
           payload="$(jq -cn --arg v "$STAMP_VERSION" --argjson paths "$paths_json" \
                      '$ARGS.positional as $ids | {fileUploadIds:$ids, paths:$paths} + (if $v != "" then {version:$v} else {} end)' \
                      --args "${ids[@]}")"
