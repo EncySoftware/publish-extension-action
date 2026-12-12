@@ -590,8 +590,9 @@ runs:
         TOKEN: ${{ inputs.token }}
         API: ${{ inputs.api-base }}
         ACTION_REF: ${{ github.action_ref }}
+        VERSION: ${{ steps.publish.outputs.version }}
       run: |
-        "$GITHUB_ACTION_PATH/report.sh" PUBLISHED "${{ steps.publish.outputs.version }}" || true
+        "$GITHUB_ACTION_PATH/report.sh" PUBLISHED "$VERSION" || true
         exit 0
 
     # Taken but not published (HTTP 202): the run is green, and the card in the store should say the
