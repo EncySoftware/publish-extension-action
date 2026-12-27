@@ -148,6 +148,12 @@ Two, and neither is an input of this action — they belong to the publisher and
   nothing expires, and the repository can publish only its own package. Owners manage the
   binding via `GET/PUT/DELETE /api/extensions/{slug}/trusted-publisher`.
 
+## When the store is busy
+
+A store that answers 503 or 429 with a `Retry-After` of up to 120 seconds is asked again after that
+wait, up to three times for each request, and the step log says so. Any other refusal, a 502, a 504 or
+a 503 without `Retry-After` included, fails the run at once.
+
 ## Moderation
 
 A **new** extension (first publish of its packageId) lands hidden from the catalog until a
