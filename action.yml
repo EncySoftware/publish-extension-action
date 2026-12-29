@@ -634,9 +634,6 @@ runs:
         FAILURE_LOG: ${{ steps.publish.outputs.report-reason }}
         REPORT_WARN: 'true'
       run: |
-        # Called the way every other report here is called. report.sh has no executable bit in git, so
-        # on a Linux runner none of them runs (`|| true` keeps the step green) — as before this step
-        # existed; a SUBMITTED that alone landed would be the store's word no later run replaces.
         "$GITHUB_ACTION_PATH/report.sh" "${STATUS:-SUBMITTED}" "$VERSION" || true
         exit 0
 

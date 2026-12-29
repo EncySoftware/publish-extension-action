@@ -180,5 +180,14 @@ class PublishStepTest(unittest.TestCase):
         self.assertEqual((0, [], 1), (code, waits, store.tokens), said)
 
 
+class ReportTest(unittest.TestCase):
+
+    def test_a_linux_runner_can_start_the_report(self):
+        """The steps call report.sh as a program, and there it is one only by the mode git keeps."""
+        kept = subprocess.run(["git", "ls-files", "-s", "report.sh"], cwd=ACTION.parent, stdout=subprocess.PIPE, check=True).stdout.decode()
+
+        self.assertTrue(kept.startswith("100755 "), kept)
+
+
 if __name__ == "__main__":
     unittest.main()
