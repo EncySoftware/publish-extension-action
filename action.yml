@@ -276,6 +276,12 @@ runs:
         waited="${RUNNER_TEMP:-/tmp}/ency-store-waited.txt"
         rm -f "$waited"
 
+        # on Windows curl breaks every letter beyond ASCII in its arguments, so JSON and file names go to it in files
+        json="${RUNNER_TEMP:-/tmp}/ency-store-request.json"
+        part="${RUNNER_TEMP:-/tmp}/ency-store-part.bin"
+        form="${RUNNER_TEMP:-/tmp}/ency-store-form.txt"
+        in_quotes() { local s="${1//\\/\\\\}"; printf '%s' "${s//\"/\\\"}"; }
+
         busy_for() { # status -> the seconds a busy store asks to wait, nothing when the call is not to be repeated
           local pause
           case "$1" in 429|503) ;; *) return 0 ;; esac
@@ -391,7 +397,7 @@ runs:
             echo "::error::the build output holds links, which are not uploaded - copy the files themselves: ${bad//$'\n'/, }"
             exit 1
           fi
-          if (cd "$FOLDER" && find . -name "*[[:cntrl:]]*" -print -quit) | grep -q .; then
+          if [ "$(cd "$FOLDER" && find . -print0 | tr -d '\0' | LC_ALL=C tr -dc '\001-\037\177' | wc -c)" -gt 0 ]; then
             echo "::error::a file or folder name in the build output holds a control character such as a line break - rename it"
             exit 1
           fi
@@ -412,11 +418,9 @@ runs:
                   continue ;;
               esac
             fi
-            # curl reads ; after a bare path as its own option, so the path goes quoted
-            quoted="$FOLDER/$rel"
-            quoted="${quoted//\\/\\\\}"
-            quoted="${quoted//\"/\\\"}"
-            up="$(call POST "$API/storage/upload" -F "file=@\"$quoted\"")"
+            cat "$FOLDER/$rel" > "$part"
+            printf 'form = "%s"\n' "$(in_quotes "file=@\"$(in_quotes "$part")\";filename=\"$(in_quotes "${rel##*/}")\"")" > "$form"
+            up="$(call POST "$API/storage/upload" -K "$form")"
             ids+=( "$(jq -r '.uploadId' <<< "$up")" )
             paths+=( "$rel" )
             echo "  uploaded $rel"
@@ -430,7 +434,8 @@ runs:
                      '$ARGS.positional as $ids | {fileUploadIds:$ids, paths:$paths} + (if $v != "" then {version:$v} else {} end)' \
                      --args "${ids[@]}")"
           echo "== pack-folder (the backend builds the package) =="
-          parsed="$(call POST "$API/extensions/pack-folder" -H 'Content-Type: application/json' --data-binary "$payload")"
+          printf '%s' "$payload" > "$json"
+          parsed="$(call POST "$API/extensions/pack-folder" -H 'Content-Type: application/json' --data-binary "@$json")"
         fi
         pkgId="$(jq -r '.packageId // empty' <<< "$parsed")"
         ver="$(jq -r '.version // empty' <<< "$parsed")"
@@ -489,7 +494,8 @@ runs:
                          (if $mp != "" then {kind:"MONTHLY", amountCents:($mp|tonumber*100|round)} else empty end) ]
                        | if length > 0 then {prices:.} else {} end)
                     + (if $td != "" then {trialDays:($td|tonumber)} else {} end)')"
-        pub="$(call POST "$API/extensions" -H 'Content-Type: application/json' --data-binary "$payload")"
+        printf '%s' "$payload" > "$json"
+        pub="$(call POST "$API/extensions" -H 'Content-Type: application/json' --data-binary "@$json")"
         # 202: accepted, but not in the feed yet — it waits for a moderator (state SUBMITTED) or to be
         # signed (PENDING/SIGNED). That is a success with no card, so no slug to ask for. Anything else
         # in 2xx is the card, as before.

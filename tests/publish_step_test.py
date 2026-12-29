@@ -8,6 +8,7 @@ import http.server
 import json
 import os
 import pathlib
+import re
 import subprocess
 import tempfile
 import threading
@@ -36,6 +37,7 @@ class Store(http.server.ThreadingHTTPServer):
         self.answers = {"/api/extensions/parse-nupkg": answers.get("parse", [PARSED]), "/api/extensions/pack-folder": [PARSED],
                         "/api/extensions": answers.get("publish", [PUBLISHED]), "/api/storage/upload": answers.get("upload", [])}
         self.asked, self.tokens, self.tokens_left, self.packed = [], 0, answers.get("tokens", 100), None
+        self.names, self.published = [], None
 
     def times(self, path):
         return sum(1 for asked, _ in self.asked if asked == path)
@@ -50,6 +52,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sent = self.rfile.read(int(self.headers.get("Content-Length", 0)))
         if self.path.endswith("/pack-folder"):
             self.server.packed = sent
+        elif self.path.endswith("/upload"):
+            self.server.names.append(re.search(rb'filename="([^\r\n]*)"', sent)[1].decode())
+        elif self.path == "/api/extensions":
+            self.server.published = sent
         self.server.asked.append((self.path, self.headers.get("X-GitHub-OIDC-Token") or self.headers.get("Authorization")))
         answers = self.server.answers[self.path]
         self.say(*(answers.pop(0) if len(answers) > 1 else answers[0]))
@@ -68,7 +74,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
 class PublishStepTest(unittest.TestCase):
 
-    def run_step(self, store, **inputs):
+    def run_step(self, store, files=(), **inputs):
         """What came of the run: its exit code, all it printed, the waits it made, and the reason left for the failure report."""
         threading.Thread(target=store.serve_forever, daemon=True).start()
         self.addCleanup(store.server_close)
@@ -80,6 +86,8 @@ class PublishStepTest(unittest.TestCase):
         (work / "out" / "ru").mkdir(parents=True)
         (work / "out" / "Acme.dll").write_bytes(b"MZ")
         (work / "out" / "ru" / "Acme.resources.dll").write_bytes(b"MZ")
+        for name in files:
+            (work / "out" / name).write_bytes(b"x")
         (work / "bin").mkdir()
         sleep = work / "bin" / "sleep"
         sleep.write_text(f'#!/bin/sh\necho "$1" >> "{work}/waits"\n')
@@ -171,6 +179,29 @@ class PublishStepTest(unittest.TestCase):
 
         self.assertEqual((0, ["60"], 3), (code, waits, store.times("/api/storage/upload")), said)
         self.assertEqual({"fileUploadIds": ["f1", "f2"], "paths": ["Acme.dll", "ru/Acme.resources.dll"]}, json.loads(store.packed))
+
+    def test_words_beyond_ascii_reach_the_store_whole(self):
+        store = Store(upload=[(200, {}, {"uploadId": "f"})])
+        summary = 'Drills "holes" — 5° steps, für alle, 日本語, C:\\dir'
+        names = ["größe; and 'more'.txt", "ru/Инструкция.txt"]
+
+        code, said, _, _ = self.run_step(store, files=names, NUPKG_INPUT="", FOLDER="out", SUMMARY=summary)
+
+        self.assertEqual(0, code, said)
+        self.assertEqual({"Acme.dll", "Acme.resources.dll", names[0], "Инструкция.txt"}, set(store.names))
+        self.assertEqual({"Acme.dll", "ru/Acme.resources.dll", *names}, set(json.loads(store.packed)["paths"]))
+        self.assertEqual(summary, json.loads(store.published)["description"])
+
+    def test_a_control_character_in_a_name_stops_the_run_before_anything_is_sent(self):
+        for name in ("two\nlines.txt", "tab\there.txt", "del\x7f.txt"):
+            with self.subTest(name=name):
+                store = Store(upload=[(200, {}, {"uploadId": "f"})])
+
+                code, said, _, _ = self.run_step(store, files=[name], NUPKG_INPUT="", FOLDER="out")
+
+                self.assertNotEqual(0, code)
+                self.assertEqual([], store.asked, said)
+                self.assertIn("holds a control character", said)
 
     def test_without_a_wait_githubs_token_is_taken_once(self):
         store = Store()

@@ -58,8 +58,9 @@ body="$(jq -nc \
    + (if $failedStep    != "" then {failedStep: $failedStep}       else {} end)
    + (if $failureLog    != "" then {failureLog: $failureLog}       else {} end)')"
 
-code="$(curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$api/builds/report" \
-  "${auth[@]}" -H "Content-Type: application/json" -d "$body" 2>/dev/null)" || true
+# through stdin: on Windows curl breaks every letter beyond ASCII in its arguments
+code="$(printf '%s' "$body" | curl -sS --max-time 20 -o /dev/null -w '%{http_code}' -X POST "$api/builds/report" \
+  "${auth[@]}" -H "Content-Type: application/json" --data-binary @- 2>/dev/null)" || true
 if ! [[ "${code:-}" =~ ^2[0-9][0-9]$ ]]; then
   warn "The store did not record this run as $status (HTTP ${code:-000}). The package went through; only the run status on the store page is behind."
 fi
